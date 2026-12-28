@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hours tracker</title>
+<meta name="claude:search" content="A time tracker for hobbies and jobs. Type an activity, press Begin session and End session, and see hours by day, week, month and year. Also known as a timesheet or punch clock.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef4f1;--card:#fff;--ink:#12302b;--mute:#557069;--line:#cbdad4;--go:#0b7a62;--stop:#c2461d;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1d1a;--card:#162b26;--ink:#e6f2ed;--mute:#98b1a9;--line:#2c4740;--go:#4cc7a6;--stop:#ff8a5c;--on:#0e1d1a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0e1d1a;--card:#162b26;--ink:#e6f2ed;--mute:#98b1a9;--line:#2c4740;--go:#4cc7a6;--stop:#ff8a5c;--on:#0e1d1a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.5rem 1rem 3rem}
+h1{font-size:1.3rem;margin:0}h2{font-size:1.1rem;margin:2rem 0 .6rem}
+.mute{color:var(--mute);margin:.2rem 0}
+.clock{font-size:clamp(3rem,17vw,5.5rem);font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:1rem 0 .5rem}
+input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.6rem .8rem}
+input{width:100%}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#main{width:100%;margin-top:.6rem;padding:1rem;font-size:1.25rem;font-weight:700;background:var(--go);color:var(--on);border:0}
+#main.running{background:var(--stop)}
+.tabs{display:flex;gap:.4rem;flex-wrap:wrap}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{background:var(--card);border-bottom:1px solid var(--line);padding:.6rem .8rem}
+.top{display:flex;justify-content:space-between;gap:1rem;align-items:center}
+.row b{font-variant-numeric:tabular-nums}
+.sub{display:flex;justify-content:space-between;color:var(--mute);font-size:.9rem}
+.row button{padding:.2rem .6rem;font-size:.85rem}
+span{overflow-wrap:anywhere}
+.addrow{display:flex;gap:.4rem}.addrow button{white-space:nowrap}
+details{margin-top:1rem}summary{cursor:pointer}label{display:block;margin-bottom:.5rem}
+main{padding-top:2rem}h1{font-size:2rem;letter-spacing:-.02em}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:1.25rem;padding:1.25rem;margin-top:1.25rem}
+.panel h2{margin-top:0}
+.panel input,.panel button{background:var(--bg)}
+.clock{font-size:clamp(3rem,16vw,5rem);line-height:1.1}
+#main{background:var(--go);color:var(--on);border-radius:99px;margin-top:1rem}#main.running{background:var(--stop)}
+.hero.live{border:2px solid var(--stop)}.hero.live .clock{color:var(--stop)}
+.tabs button{border-radius:99px;padding:.35rem .9rem}.panel .tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.panel .row{background:none;padding:.75rem 0}.row:last-child{border:0}
+.bar{height:.4rem;border-radius:99px;background:var(--go);margin:.1rem 0 .4rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Hours tracker</h1>
+<p class="mute" id="status" role="status">Saved on this device.</p>
+<p class="mute" id="now"></p>
+<section class="panel hero" id="hero">
+<div class="clock" id="clock">0:00:00</div>
+<button id="main">Begin session</button>
+</section>
+<section class="panel">
+<h2>Your hobbies</h2>
+<div class="addrow"><input id="hobby" maxlength="60" placeholder="e.g. Guitar" aria-label="New hobby or job"><button id="addh">Add hobby</button></div>
+<p class="mute">Choose a hobby:</p>
+<div class="tabs" id="choose"></div>
+</section>
+<section class="panel">
+<details><summary>Add a past session by hand</summary>
+<p><label>Started<input type="datetime-local" id="from"></label><label>Ended<input type="datetime-local" id="to"></label></p>
+<button id="add">Add session</button></details>
+</section>
+<section class="panel">
+<h2>Summary</h2>
+<div class="tabs" id="tabs"></div>
+<div id="summary"></div>
+</section>
+<section class="panel">
+<h2>Recent sessions</h2>
+<div id="recent"></div>
+</section>
+<section class="panel">
+<h2>Your data</h2>
+<p class="mute">Sessions are stored on this device. Save a backup file to keep a copy or move to another device.</p>
+<div class="tabs"><button id="backup">Save backup file</button><button id="restore">Restore from backup</button></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let db,base,syncing=false,again=false,view="Daily";
+let st={owner:null,months:{},running:null,add:[],del:[],hobbies:[],sel:""}; // run: unsynced start/stop
+try{Object.assign(st,JSON.parse(localStorage.getItem("hours")||"{}"))}catch(e){}
+const keep=()=>{try{localStorage.setItem("hours",JSON.stringify(st))}catch(e){}};
+const running=()=>st.run!==undefined?st.run:st.running;
+const keyOf=t=>{const d=new Date(t);return `m${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`};
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const pad=n=>String(n).padStart(2,"0");
+const dur=ms=>{const m=Math.floor(ms/60000);return m<1?"<1m":`${Math.floor(m/60)}h ${pad(m%60)}m`};
+const day=d=>d.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"});
+const sessions=()=>[...Object.values(st.months).flat().filter(x=>!st.del.includes(x.start)&&!st.add.some(y=>y.start===x.start)),...st.add].sort((a,b)=>b.start-a.start);
+const periods={
+ Daily:d=>[new Date(d.getFullYear(),d.getMonth(),d.getDate()),day],
+ Weekly:d=>[new Date(d.getFullYear(),d.getMonth(),d.getDate()-(d.getDay()+6)%7),s=>"Week of "+day(s)],
+ Monthly:d=>[new Date(d.getFullYear(),d.getMonth(),1),s=>s.toLocaleDateString(undefined,{month:"long",year:"numeric"})],
+ Yearly:d=>[new Date(d.getFullYear(),0,1),s=>String(s.getFullYear())]
+};
+function render(){
+ const all=sessions(),totals=new Map();
+ for(const s of all){
+  let from=s.start;
+  while(from<s.end){ // split at midnight so each day gets its own hours
+   const d=new Date(from),to=Math.min(s.end,new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime());
+   const [start,label]=periods[view](d),k=start.getTime();
+   if(!totals.has(k))totals.set(k,{name:label(start),sum:0,by:new Map()});
+   const t=totals.get(k);t.sum+=to-from;t.by.set(s.hobby,(t.by.get(s.hobby)||0)+to-from);
+   from=to;
+  }
+ }
+ const sum=$("summary");sum.replaceChildren();
+ [...totals].sort((a,b)=>b[0]-a[0]).forEach(([,t])=>{
+  const r=el("div",null,"row"),top=el("div",null,"top");
+  top.append(el("span",t.name),el("b",dur(t.sum)));r.append(top);
+  [...t.by].sort((a,b)=>b[1]-a[1]).forEach(([h,ms])=>{const x=el("div",null,"sub");x.append(el("span",h),el("span",dur(ms)));const bar=el("div",null,"bar");bar.style.width=Math.max(2,ms/t.sum*100)+"%";r.append(x,bar)});
+  sum.append(r);
+ });
+ if(!all.length)sum.append(el("p","No sessions yet. Name an activity and begin one.","mute"));
+ const rec=$("recent");rec.replaceChildren();
+ all.slice(0,10).forEach(s=>{
+  const r=el("div",null,"row top"),b=el("button","Delete");
+  b.onclick=()=>{if(b.textContent==="Delete"){b.textContent="Confirm delete";return}
+   st.add=st.add.filter(x=>x.start!==s.start);st.del.push(s.start);changed()};
+  r.append(el("span",`${s.hobby}, ${day(new Date(s.start))}, ${dur(s.end-s.start)}`),b);rec.append(r);
+ });
+ const names=[...new Set([...st.hobbies,...all.map(s=>s.hobby)])];
+ if(!names.includes(st.sel))st.sel=names[0]||"";
+ $("choose").replaceChildren(...names.map(h=>{const c=el("button",h),cur=running();
+  c.setAttribute("aria-pressed",h===(cur?cur.hobby:st.sel));c.disabled=!!cur;
+  c.onclick=()=>{st.sel=h;keep();render()};return c}));
+ if(!names.length)$("choose").append(el("span","None yet. Add one above.","mute"));
+ const btn=$("main"),run=running();
+ btn.textContent=run?"End session":"Begin session";btn.classList.toggle("running",!!run);
+
+ tick();
+}
+function tick(){
+ const run=running(),n=Math.max(0,run?Math.floor((Date.now()-run.start)/1000):0);
+ $("clock").textContent=`${Math.floor(n/3600)}:${pad(Math.floor(n/60)%60)}:${pad(n%60)}`;
+ const time=t=>new Date(t).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"});
+ $("hero").classList.toggle("live",!!run);
+ $("now").textContent=`Local time ${time(Date.now())} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`+(run?`. Started ${day(new Date(run.start))} at ${time(run.start)}.`:"");
+}
+function changed(){keep();render();sync()}
+const limit=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error("timeout")),15000))]);
+async function sync(){
+ if(!db)return;
+ if(syncing){again=true;return}
+ syncing=true;
+ try{
+  const snap=await limit(db.collection(base).get());
+  if(snap.metadata&&snap.metadata.fromCache)throw new Error("offline");
+  const months={};let cloudRun=null;
+  snap.docs.forEach(doc=>{const v=doc.data();if(doc.id==="running")cloudRun=v;else if(doc.id==="hobbies")st.hobbies=[...new Set([...v.names,...st.hobbies])];else if(v.sessions)months[doc.id]=[...v.sessions]});
+  const add=[...st.add],del=[...st.del],run=st.run;
+  const keys=new Set(add.map(x=>keyOf(x.start)));
+  for(const k in months)if(months[k].some(x=>del.includes(x.start)))keys.add(k);
+  for(const k of keys){
+   months[k]=[...(months[k]||[]).filter(x=>!del.includes(x.start)&&!add.some(y=>y.start===x.start)),...add.filter(x=>keyOf(x.start)===k)];
+   await limit(db.doc(`${base}/${k}`).set({sessions:months[k]}));
+  }
+  if(st.hobbies.length)await limit(db.doc(base+"/hobbies").set({names:st.hobbies}));
+  if(run!==undefined){
+   await limit(run?db.doc(base+"/running").set(run):db.doc(base+"/running").delete());
+   cloudRun=run;
+  }
+  st.months=months;st.running=cloudRun;
+  st.add=st.add.filter(x=>!add.includes(x));st.del=st.del.filter(x=>!del.includes(x));
+  if(st.run===run)delete st.run;
+  keep();$("status").textContent="Saved to your account.";
+ }catch(e){$("status").textContent="Saved on this device. Account sync will retry."}
+ syncing=false;render();
+ if(again){again=false;sync()}
+}
+function addHobby(){
+ const name=$("hobby").value.trim();
+ if(!name)return false;
+ if(!st.hobbies.includes(name))st.hobbies.push(name);
+ st.sel=name;$("hobby").value="";return true;
+}
+const say=t=>$("status").textContent=t;
+$("addh").onclick=()=>{if(addHobby())changed();else{say("Type a name, then press Add hobby.");$("hobby").focus()}};
+$("hobby").onkeydown=e=>{if(e.key==="Enter")$("addh").click()};
+$("main").onclick=()=>{
+ const run=running();
+ if(run){st.add.push({hobby:run.hobby,start:run.start,end:Date.now()});st.run=null}
+ else{
+  addHobby();
+  if(!st.sel){say("Add a hobby first.");$("hobby").focus();return}
+  st.run={hobby:st.sel,start:Date.now()};
+ }
+ changed();
+};
+$("add").onclick=()=>{
+ addHobby();
+ const start=new Date($("from").value).getTime(),end=new Date($("to").value).getTime();
+ if(!st.sel||!(end>start)||end>Date.now()){say("Choose a hobby and a past start and end, with the end after the start.");return}
+ st.add.push({hobby:st.sel,start,end});$("from").value=$("to").value="";changed();
+};
+$("backup").onclick=async()=>{
+ const data=JSON.stringify({hobbies:st.hobbies,sessions:sessions().map(({hobby,start,end})=>({hobby,start,end}))},null,1);
+ const filename="hours-backup.json";
+ try{
+  if(window.claude){const d=await claude.use("downloads");if(!d)throw 0;await d.save({filename,data})}
+  else{const a=el("a");a.href=URL.createObjectURL(new Blob([data],{type:"application/json"}));a.download=filename;a.click()}
+ }catch(e){say("The backup wasn’t saved.")}
+};
+$("restore").onclick=()=>$("file").click();
+$("file").onchange=async e=>{
+ const f=e.target.files[0];e.target.value="";if(!f)return;
+ try{
+  const d=JSON.parse(await f.text()),have=new Set(sessions().map(x=>x.start));
+  const list=d.sessions.filter(x=>typeof x.hobby==="string"&&x.end>x.start&&x.start>0&&!have.has(x.start)).map(({hobby,start,end})=>({hobby,start,end}));
+  st.del=st.del.filter(t=>!list.some(x=>x.start===t));
+  st.add.push(...list);
+  st.hobbies=[...new Set([...st.hobbies,...(d.hobbies||[]).filter(h=>typeof h==="string")])];
+  changed();say(`Restored ${list.length} session${list.length===1?"":"s"}.`);
+ }catch(err){say("That file isn’t an hours backup. Choose hours-backup.json.")}
+};
+navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});
+render();setInterval(tick,1000);setInterval(sync,60000);
+(async()=>{
+ if(!window.claude)return;
+ const [store,user]=await Promise.all([claude.use("db"),claude.use("user")]);
+ const id=user&&await user.id();
+ if(!store||!id)return;
+ if(st.owner&&st.owner!==id)st={owner:id,months:{},running:null,add:[],del:[],hobbies:[],sel:""};
+ st.owner=id;db=store;base="data/users/"+id;changed();
+})();
+</script>
+</body>
+</html>
